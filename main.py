@@ -593,13 +593,16 @@ def _resolved_training_type_for_response(response):
                 return value, "Collaborateur"
     return None, "Non renseigné"
 
-def _formation_type_stats(db):
+def _formation_type_stats(db, session_id=None):
     counts={t:0 for t in FORMATION_TYPES}
     sources={"Session":0,"Collaborateur":0,"Non renseigné":0}
-    responses=(db.query(Reponse).join(Affectation,Reponse.affectation_id==Affectation.id)
+    query=(db.query(Reponse).join(Affectation,Reponse.affectation_id==Affectation.id)
                .join(SessionFormation,Affectation.session_id==SessionFormation.id)
                .join(Categorie,SessionFormation.categorie_id==Categorie.id)
-               .filter(func.lower(Categorie.nom)=="formation").all())
+               .filter(func.lower(Categorie.nom)=="formation"))
+    if session_id is not None:
+        query=query.filter(SessionFormation.id==session_id)
+    responses=query.all()
     for r in responses:
         typ,source=_resolved_training_type_for_response(r)
         sources[source]=sources.get(source,0)+1
@@ -609,24 +612,57 @@ def _formation_type_stats(db):
     return items,sources,total
 
 @app.get("/dashboard")
-def dashboard(request:Request,db:Session=Depends(get_db)):
+def dashboard(request:Request,db:Session=Depends(get_db),session_id:int=None):
     if not require_staff(request):return RedirectResponse("/",303)
+
+    available_formations=(
+        db.query(SessionFormation)
+        .join(Categorie,SessionFormation.categorie_id==Categorie.id)
+        .filter(func.lower(Categorie.nom)=="formation")
+        .order_by(SessionFormation.titre,SessionFormation.id)
+        .all()
+    )
+
+    selected_formation=next(
+        (f for f in available_formations if f.id==session_id),
+        None
+    )
+
+    if session_id is not None and selected_formation is None:
+        return RedirectResponse("/dashboard",303)
+
+    def affectation_scope(query):
+        if session_id is not None:
+            query=query.filter(Affectation.session_id==session_id)
+        return query
+
+    def response_scope(query):
+        if session_id is not None:
+            query=query.join(
+                Affectation,Reponse.affectation_id==Affectation.id
+            ).filter(Affectation.session_id==session_id)
+        return query
+
+    def session_scope(query):
+        if session_id is not None:
+            query=query.filter(SessionFormation.id==session_id)
+        return query
 
     total_collaborateurs=db.query(Collaborateur).filter(Collaborateur.actif.is_(True)).count()
     total_departures=db.query(Collaborateur).filter(Collaborateur.a_quitte.is_(True)).count()
-    total_aff=db.query(Affectation).count()
-    total_rep=db.query(Reponse).count()
+    total_aff=affectation_scope(db.query(Affectation)).count()
+    total_rep=response_scope(db.query(Reponse)).count()
     pending=max(
-        db.query(Affectation).filter(Affectation.beneficie.is_(True)).count()-total_rep,
+        affectation_scope(db.query(Affectation)).filter(Affectation.beneficie.is_(True)).count()-total_rep,
         0
     )
-    satisfaction=db.query(func.avg(Reponse.satisfaction_globale)).scalar() or 0
+    satisfaction=response_scope(db.query(func.avg(Reponse.satisfaction_globale))).scalar() or 0
 
     # Taux de couverture des formations :
     # collaborateurs actifs ayant au moins une affectation à une session
     # de catégorie "Formation" / collaborateurs actifs.
     collaborateurs_formes=(
-        db.query(func.count(func.distinct(Affectation.collaborateur_id)))
+        affectation_scope(db.query(func.count(func.distinct(Affectation.collaborateur_id))))
         .join(SessionFormation,Affectation.session_id==SessionFormation.id)
         .join(Categorie,SessionFormation.categorie_id==Categorie.id)
         .join(Collaborateur,Affectation.collaborateur_id==Collaborateur.id)
@@ -645,31 +681,31 @@ def dashboard(request:Request,db:Session=Depends(get_db)):
     # Un même collaborateur peut avoir plusieurs formations/évaluations sans être
     # compté plusieurs fois dans l'indicateur « Bénéficiaires ».
     total_beneficiaires=(
-        db.query(func.count(func.distinct(Affectation.collaborateur_id)))
+        affectation_scope(db.query(func.count(func.distinct(Affectation.collaborateur_id))))
         .filter(Affectation.beneficie.is_(True))
         .scalar()
     ) or 0
     total_non_beneficiaires=(
-        db.query(func.count(func.distinct(Affectation.collaborateur_id)))
+        affectation_scope(db.query(func.count(func.distinct(Affectation.collaborateur_id))))
         .filter(Affectation.beneficie.is_(False))
         .scalar()
     ) or 0
-    total_confirmation_attente=db.query(Affectation).filter(Affectation.beneficie.is_(None)).count()
+    total_confirmation_attente=affectation_scope(db.query(Affectation)).filter(Affectation.beneficie.is_(None)).count()
 
     # Le taux de participation reste calculé par évaluation attendue :
     # réponses reçues / affectations avec participation confirmée.
     # Cela évite par exemple 200 % lorsqu'un même bénéficiaire évalue 2 formations.
-    total_participations_confirmees=db.query(Affectation).filter(Affectation.beneficie.is_(True)).count()
+    total_participations_confirmees=affectation_scope(db.query(Affectation)).filter(Affectation.beneficie.is_(True)).count()
     taux_participation=round(total_rep/total_participations_confirmees*100,1) if total_participations_confirmees else 0
 
     # Questions, réponses reçues et réponses en attente par thématique
     themes=[]
-    categories=db.query(Categorie).order_by(Categorie.nom).all()
+    categories=[selected_formation.categorie] if selected_formation else db.query(Categorie).order_by(Categorie.nom).all()
     for cat in categories:
         question_count=(
             db.query(Question)
             .join(Questionnaire,Question.questionnaire_id==Questionnaire.id)
-            .filter(Questionnaire.categorie_id==cat.id)
+            .filter(Questionnaire.id==selected_formation.questionnaire_id if selected_formation else Questionnaire.categorie_id==cat.id)
             .count()
         )
         received=(
@@ -677,12 +713,14 @@ def dashboard(request:Request,db:Session=Depends(get_db)):
             .join(Affectation,Reponse.affectation_id==Affectation.id)
             .join(SessionFormation,Affectation.session_id==SessionFormation.id)
             .filter(SessionFormation.categorie_id==cat.id)
+            .filter(SessionFormation.id==session_id if session_id is not None else True)
             .count()
         )
         assigned=(
             db.query(Affectation)
             .join(SessionFormation,Affectation.session_id==SessionFormation.id)
             .filter(SessionFormation.categorie_id==cat.id,Affectation.beneficie.is_(True))
+            .filter(SessionFormation.id==session_id if session_id is not None else True)
             .count()
         )
         avg_score=(
@@ -690,6 +728,7 @@ def dashboard(request:Request,db:Session=Depends(get_db)):
             .join(Affectation,Reponse.affectation_id==Affectation.id)
             .join(SessionFormation,Affectation.session_id==SessionFormation.id)
             .filter(SessionFormation.categorie_id==cat.id)
+            .filter(SessionFormation.id==session_id if session_id is not None else True)
             .scalar()
         ) or 0
         themes.append({
@@ -702,7 +741,7 @@ def dashboard(request:Request,db:Session=Depends(get_db)):
 
     # Répartition par type basée sur les évaluations : type fixé sur la session
     # si disponible, sinon choix du collaborateur dans le questionnaire.
-    formation_types, formation_type_sources, total_typed_evaluations = _formation_type_stats(db)
+    formation_types, formation_type_sources, total_typed_evaluations = _formation_type_stats(db, session_id)
 
     deps=db.query(Departement.nom,func.count(Collaborateur.id)).outerjoin(Collaborateur).group_by(Departement.nom).all()
 
@@ -710,13 +749,14 @@ def dashboard(request:Request,db:Session=Depends(get_db)):
         db.query(SessionFormation.titre,func.avg(Reponse.satisfaction_globale).label("score"),func.count(Reponse.id).label("nb"))
         .join(Affectation,Affectation.session_id==SessionFormation.id)
         .join(Reponse,Reponse.affectation_id==Affectation.id)
+        .filter(SessionFormation.id==session_id if session_id is not None else True)
         .group_by(SessionFormation.id,SessionFormation.titre)
         .order_by(func.avg(Reponse.satisfaction_globale).desc())
         .limit(5).all()
     )
 
     recent_pending=(
-        db.query(Affectation)
+        affectation_scope(db.query(Affectation))
         .filter(Affectation.beneficie.is_(True),Affectation.statut!="Évaluée")
         .order_by(Affectation.created_at.desc())
         .limit(5).all()
@@ -724,10 +764,13 @@ def dashboard(request:Request,db:Session=Depends(get_db)):
 
     return templates.TemplateResponse("dashboard.html",{
         "request":request,
+        "available_formations":available_formations,
+        "selected_formation":selected_formation,
+        "session_id":session_id,
         "kpis":{
             "collaborateurs":total_collaborateurs,
             "collaborateurs_formes":collaborateurs_formes,
-            "sessions":db.query(SessionFormation).filter(SessionFormation.active.is_(True)).count(),
+            "sessions":session_scope(db.query(SessionFormation)).filter(SessionFormation.active.is_(True)).count(),
             "couverture":taux_couverture,
             "participation":taux_participation,
             "satisfaction":round(float(satisfaction),2),
@@ -739,7 +782,7 @@ def dashboard(request:Request,db:Session=Depends(get_db)):
             "non_beneficiaires":total_non_beneficiaires,
             "confirmation_attente":total_confirmation_attente,
             "non_formes":max(total_collaborateurs-collaborateurs_formes,0),
-            "formations":db.query(SessionFormation).join(Categorie,SessionFormation.categorie_id==Categorie.id).filter(SessionFormation.active.is_(True),func.lower(Categorie.nom)=="formation").count(),
+            "formations":session_scope(db.query(SessionFormation)).join(Categorie,SessionFormation.categorie_id==Categorie.id).filter(SessionFormation.active.is_(True),func.lower(Categorie.nom)=="formation").count(),
             "departures":total_departures,
         },
         "themes":themes,
@@ -1133,41 +1176,121 @@ def analysis_page(request:Request,db:Session=Depends(get_db)):
     return templates.TemplateResponse("analyse.html",{"request":request,"count":len(comments),"themes":freq.most_common(12)})
 
 @app.get("/export/evaluations.xlsx")
-def export_xlsx(request:Request,db:Session=Depends(get_db)):
+def export_xlsx(request:Request,db:Session=Depends(get_db),session_id:int=None):
     if not require_staff(request):return RedirectResponse("/",303)
+    selected_formation=None
+
+    if session_id is not None:
+        selected_formation=(
+            db.query(SessionFormation)
+            .join(Categorie,SessionFormation.categorie_id==Categorie.id)
+            .filter(
+                SessionFormation.id==session_id,
+                func.lower(Categorie.nom)=="formation"
+            )
+            .first()
+        )
+
+        if selected_formation is None:
+            return RedirectResponse("/dashboard",303)
+
+    def affectation_scope(query):
+        if selected_formation is not None:
+            query=query.filter(Affectation.session_id==session_id)
+        return query
+
+    def response_scope(query):
+        if selected_formation is not None:
+            query=query.join(
+                Affectation,Reponse.affectation_id==Affectation.id
+            ).filter(Affectation.session_id==session_id)
+        return query
+
+    def session_scope(query):
+        if selected_formation is not None:
+            query=query.filter(SessionFormation.id==session_id)
+        return query
+
+    def collaborator_scope(query):
+        if selected_formation is not None:
+            query=query.filter(
+                Collaborateur.id.in_(
+                    db.query(Affectation.collaborateur_id)
+                    .filter(Affectation.session_id==session_id)
+                )
+            )
+        return query
+
+    def questionnaire_scope(query):
+        if selected_formation is not None:
+            query=query.filter(
+                Questionnaire.id==selected_formation.questionnaire_id
+            )
+        return query
+
     wb=Workbook()
     # Synthèse
     ws=wb.active;ws.title="Synthèse"
-    total_rep=db.query(Reponse).count(); avg=db.query(func.avg(Reponse.satisfaction_globale)).scalar() or 0
+    total_rep=response_scope(db.query(Reponse)).count(); avg=response_scope(db.query(func.avg(Reponse.satisfaction_globale))).scalar()
     total_coll=db.query(Collaborateur).filter(Collaborateur.actif.is_(True)).count()
-    total_ben=(db.query(func.count(func.distinct(Affectation.collaborateur_id))).filter(Affectation.beneficie.is_(True)).scalar() or 0)
-    total_participations=db.query(Affectation).filter(Affectation.beneficie.is_(True)).count()
-    total_form=db.query(SessionFormation).join(Categorie,SessionFormation.categorie_id==Categorie.id).filter(SessionFormation.active.is_(True),func.lower(Categorie.nom)=="formation").count()
+    total_ben=(affectation_scope(db.query(func.count(func.distinct(Affectation.collaborateur_id)))).filter(Affectation.beneficie.is_(True)).scalar() or 0)
+    total_participations=affectation_scope(db.query(Affectation)).filter(Affectation.beneficie.is_(True)).count()
+    total_form=session_scope(db.query(SessionFormation)).join(Categorie,SessionFormation.categorie_id==Categorie.id).filter(SessionFormation.active.is_(True),func.lower(Categorie.nom)=="formation").count()
     ws.append(["FIRSI – UM6P | Export des données",""]);ws.append(["Indicateur","Valeur"])
-    for row in [("Collaborateurs actifs",total_coll),("Sessions actives",db.query(SessionFormation).filter_by(active=True).count()),("Sessions Formation",total_form),("Bénéficiaires uniques confirmés",total_ben),("Participations confirmées",total_participations),("Évaluations reçues",total_rep),("Satisfaction moyenne /5",round(float(avg),2))]:ws.append(row)
+    for row in [("Collaborateurs actifs",total_coll),("Sessions actives",session_scope(db.query(SessionFormation)).filter(SessionFormation.active.is_(True)).count()),("Sessions Formation",total_form),("Bénéficiaires uniques confirmés",total_ben),("Participations confirmées",total_participations),("Évaluations reçues",total_rep),("Satisfaction moyenne /5",("Donnée indisponible" if selected_formation is not None and avg is None else round(float(avg or 0),2)))]:ws.append(row)
+    if selected_formation is not None:
+        ws.append(["Périmètre","Formation sélectionnée"])
+        ws.append(["Formation",selected_formation.titre])
+        ws.append(["ID session",selected_formation.id])
+        ws.append(["Date début",selected_formation.date_debut or ""])
+        ws.append(["Statut","Active" if selected_formation.active else "Archivée"])
+
+        collaborateurs_formes=(
+            affectation_scope(
+                db.query(func.count(func.distinct(Affectation.collaborateur_id)))
+            )
+            .join(Collaborateur,Affectation.collaborateur_id==Collaborateur.id)
+            .filter(
+                Collaborateur.actif.is_(True),
+                Affectation.beneficie.is_(True)
+            )
+            .scalar()
+        ) or 0
+
+        coverage=round(collaborateurs_formes/total_coll*100,1) if total_coll else 0
+        participation=round(total_rep/total_participations*100,1) if total_participations else 0
+
+        ws.append(["Collaborateurs actifs - référence globale",total_coll])
+        ws.append(["Collaborateurs actifs formés",collaborateurs_formes])
+        ws.append(["Taux de couverture (%)",coverage])
+        ws.append(["Taux de participation (%)",participation])
+        ws.append(["Évaluations en attente",max(total_participations-total_rep,0)])
+        ws.append(["Affectations",affectation_scope(db.query(Affectation)).count()])
+        ws.append(["Participations à confirmer",affectation_scope(db.query(Affectation)).filter(Affectation.beneficie.is_(None)).count()])
+
     # Collaborateurs
     ws=wb.create_sheet("Collaborateurs");ws.append(["Code","Nom","Prénom","Email","Fonction","Département","Actif","A quitté","Date départ","Motif départ"])
-    for c in db.query(Collaborateur).order_by(Collaborateur.id):ws.append([c.code,c.nom,c.prenom,c.email,c.fonction or "",c.departement.nom if c.departement else "","Oui" if c.actif else "Non","Oui" if c.a_quitte else "Non",c.date_depart.strftime("%d/%m/%Y") if c.date_depart else "",c.motif_depart or ""])
+    for c in collaborator_scope(db.query(Collaborateur)).order_by(Collaborateur.id):ws.append([c.code,c.nom,c.prenom,c.email,c.fonction or "",c.departement.nom if c.departement else "","Oui" if c.actif else "Non","Oui" if c.a_quitte else "Non",c.date_depart.strftime("%d/%m/%Y") if c.date_depart else "",c.motif_depart or ""])
     # Affectations
     ws=wb.create_sheet("Affectations");ws.append(["Collaborateur","Email","Session","Thématique","Type de formation","Bénéficie","Statut","Invitation envoyée","Date affectation"])
-    for a in db.query(Affectation).order_by(Affectation.id):ws.append([f"{a.collaborateur.prenom} {a.collaborateur.nom}",a.collaborateur.email,a.session.titre,a.session.categorie.nom,a.session.type_formation,a.beneficie if a.beneficie is not None else "En attente",a.statut,"Oui" if a.invitation_envoyee else "Non",a.created_at.strftime("%d/%m/%Y")])
+    for a in affectation_scope(db.query(Affectation)).order_by(Affectation.id):ws.append([f"{a.collaborateur.prenom} {a.collaborateur.nom}",a.collaborateur.email,a.session.titre,a.session.categorie.nom,a.session.type_formation,a.beneficie if a.beneficie is not None else "En attente",a.statut,"Oui" if a.invitation_envoyee else "Non",a.created_at.strftime("%d/%m/%Y")])
     # Évaluations
     ws=wb.create_sheet("Évaluations");ws.append(["Collaborateur","Email","Thématique","Session","Type de formation retenu","Source du type","Satisfaction","Recommande","Commentaire","Date"])
-    for r in db.query(Reponse).order_by(Reponse.date_reponse.desc()):
+    for r in response_scope(db.query(Reponse)).order_by(Reponse.date_reponse.desc()):
         a=r.affectation; resolved_type, type_source=_resolved_training_type_for_response(r);ws.append([f"{a.collaborateur.prenom} {a.collaborateur.nom}",a.collaborateur.email,a.session.categorie.nom,a.session.titre,resolved_type or "",type_source,r.satisfaction_globale,"Oui" if r.recommande else "Non",r.commentaire or "",r.date_reponse.strftime("%d/%m/%Y")])
     # Réponses détaillées
     ws=wb.create_sheet("Réponses détaillées");ws.append(["Collaborateur","Thématique","Session","Question","Type de question","Réponse","Date"])
-    for r in db.query(Reponse).order_by(Reponse.date_reponse.desc()):
+    for r in response_scope(db.query(Reponse)).order_by(Reponse.date_reponse.desc()):
         a=r.affectation
         for d in r.details:ws.append([f"{a.collaborateur.prenom} {a.collaborateur.nom}",a.session.categorie.nom,a.session.titre,d.question.libelle,d.question.type_reponse,d.valeur or "",r.date_reponse.strftime("%d/%m/%Y")])
     # Sessions
     ws=wb.create_sheet("Sessions");ws.append(["Session","Thématique","Type de formation","Date début","Date fin","Lieu","Animateur","Active"])
-    for x in db.query(SessionFormation).order_by(SessionFormation.id):ws.append([x.titre,x.categorie.nom,x.type_formation,x.date_debut or "",x.date_fin or "",x.lieu or "",x.animateur or "","Oui" if x.active else "Non"])
+    for x in session_scope(db.query(SessionFormation)).order_by(SessionFormation.id):ws.append([x.titre,x.categorie.nom,x.type_formation,x.date_debut or "",x.date_fin or "",x.lieu or "",x.animateur or "","Oui" if x.active else "Non"])
     # Questionnaires / questions
     ws=wb.create_sheet("Questionnaires");ws.append(["Questionnaire","Thématique","Description","Actif"])
-    for qn in db.query(Questionnaire).order_by(Questionnaire.id):ws.append([qn.titre,qn.categorie.nom,qn.description or "","Oui" if qn.actif else "Non"])
+    for qn in questionnaire_scope(db.query(Questionnaire)).order_by(Questionnaire.id):ws.append([qn.titre,qn.categorie.nom,qn.description or "","Oui" if qn.actif else "Non"])
     ws=wb.create_sheet("Questions");ws.append(["Questionnaire","Thématique","Ordre","Question","Type de réponse","Options","Obligatoire"])
-    for q in db.query(Question).join(Questionnaire).order_by(Question.questionnaire_id,Question.ordre):ws.append([q.questionnaire.titre,q.questionnaire.categorie.nom,q.ordre,q.libelle,q.type_reponse,q.options or "","Oui" if q.obligatoire else "Non"])
+    for q in questionnaire_scope(db.query(Question).join(Questionnaire)).order_by(Question.questionnaire_id,Question.ordre):ws.append([q.questionnaire.titre,q.questionnaire.categorie.nom,q.ordre,q.libelle,q.type_reponse,q.options or "","Oui" if q.obligatoire else "Non"])
     # Mise en forme simple et exploitable
     for ws in wb.worksheets:
         ws.freeze_panes="A2";ws.auto_filter.ref=ws.dimensions
@@ -1175,33 +1298,72 @@ def export_xlsx(request:Request,db:Session=Depends(get_db)):
         for col in range(1,ws.max_column+1):
             maxlen=max((len(str(ws.cell(r,col).value or "")) for r in range(1,min(ws.max_row,100)+1)),default=10)
             ws.column_dimensions[get_column_letter(col)].width=min(max(maxlen+2,12),55)
-    out=io.BytesIO();wb.save(out);out.seek(0)
-    return StreamingResponse(out,media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",headers={"Content-Disposition":'attachment; filename="FIRSI_donnees_evaluations.xlsx"'})
+    filename="FIRSI_donnees_evaluations.xlsx"
+    if selected_formation is not None:
+        filename=f"FIRSI_formation_{session_id}.xlsx"
 
-def _report_data(db):
+    out=io.BytesIO();wb.save(out);out.seek(0)
+    return StreamingResponse(out,media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",headers={"Content-Disposition":f'attachment; filename="{filename}"'})
+
+def _report_data(db, session_id=None):
+
+    def affectation_scope(query):
+        if session_id is not None:
+            query=query.filter(Affectation.session_id==session_id)
+        return query
+
+    def response_scope(query):
+        if session_id is not None:
+            query=query.join(
+                Affectation,Reponse.affectation_id==Affectation.id
+            ).filter(Affectation.session_id==session_id)
+        return query
+
     total_coll=db.query(Collaborateur).filter(Collaborateur.actif.is_(True)).count()
     total_departures=db.query(Collaborateur).filter(Collaborateur.a_quitte.is_(True)).count()
-    total_rep=db.query(Reponse).count(); avg=float(db.query(func.avg(Reponse.satisfaction_globale)).scalar() or 0)
-    total_ben=(db.query(func.count(func.distinct(Affectation.collaborateur_id))).filter(Affectation.beneficie.is_(True)).scalar() or 0)
-    total_participations=db.query(Affectation).filter(Affectation.beneficie.is_(True)).count()
-    collaborateurs_formes=(db.query(func.count(func.distinct(Affectation.collaborateur_id))).join(SessionFormation,Affectation.session_id==SessionFormation.id).join(Categorie,SessionFormation.categorie_id==Categorie.id).join(Collaborateur,Affectation.collaborateur_id==Collaborateur.id).filter(func.lower(Categorie.nom)=="formation",Collaborateur.actif.is_(True),Affectation.beneficie.is_(True)).scalar() or 0)
+    total_rep=response_scope(db.query(Reponse)).count(); avg=float(response_scope(db.query(func.avg(Reponse.satisfaction_globale))).scalar() or 0)
+    total_ben=(affectation_scope(db.query(func.count(func.distinct(Affectation.collaborateur_id)))).filter(Affectation.beneficie.is_(True)).scalar() or 0)
+    total_participations=affectation_scope(db.query(Affectation)).filter(Affectation.beneficie.is_(True)).count()
+    collaborateurs_formes=(affectation_scope(db.query(func.count(func.distinct(Affectation.collaborateur_id)))).join(SessionFormation,Affectation.session_id==SessionFormation.id).join(Categorie,SessionFormation.categorie_id==Categorie.id).join(Collaborateur,Affectation.collaborateur_id==Collaborateur.id).filter(func.lower(Categorie.nom)=="formation",Collaborateur.actif.is_(True),Affectation.beneficie.is_(True)).scalar() or 0)
     coverage=round(collaborateurs_formes/total_coll*100,1) if total_coll else 0
     participation=round(total_rep/total_participations*100,1) if total_participations else 0
-    type_items,type_sources,total_typed_evaluations=_formation_type_stats(db)
+    type_items,type_sources,total_typed_evaluations=_formation_type_stats(db, session_id)
     types=[(x["type"],x["count"]) for x in type_items]
     themes=[]
-    for cat in db.query(Categorie).order_by(Categorie.nom):
-        score=float(db.query(func.avg(Reponse.satisfaction_globale)).join(Affectation,Reponse.affectation_id==Affectation.id).join(SessionFormation,Affectation.session_id==SessionFormation.id).filter(SessionFormation.categorie_id==cat.id).scalar() or 0)
-        rec=db.query(Reponse).join(Affectation,Reponse.affectation_id==Affectation.id).join(SessionFormation,Affectation.session_id==SessionFormation.id).filter(SessionFormation.categorie_id==cat.id).count()
+    categories=db.query(Categorie)
+    if session_id is not None:
+        categories=categories.join(
+            SessionFormation,SessionFormation.categorie_id==Categorie.id
+        ).filter(SessionFormation.id==session_id)
+
+    for cat in categories.order_by(Categorie.nom):
+        score=float(db.query(func.avg(Reponse.satisfaction_globale)).join(Affectation,Reponse.affectation_id==Affectation.id).join(SessionFormation,Affectation.session_id==SessionFormation.id).filter(SessionFormation.categorie_id==cat.id).filter(SessionFormation.id==session_id if session_id is not None else True).scalar() or 0)
+        rec=db.query(Reponse).join(Affectation,Reponse.affectation_id==Affectation.id).join(SessionFormation,Affectation.session_id==SessionFormation.id).filter(SessionFormation.categorie_id==cat.id).filter(SessionFormation.id==session_id if session_id is not None else True).count()
         themes.append((cat.nom,round(score,2),rec))
     return locals()
 
 @app.get("/export/rapport.pdf")
-def export_pdf(request:Request,db:Session=Depends(get_db)):
+def export_pdf(request:Request,db:Session=Depends(get_db),session_id:int=None):
     if not require_staff(request):return RedirectResponse("/",303)
     if colors is None:
         return RedirectResponse("/dashboard?error=pdf_dependency",303)
-    d=_report_data(db);out=io.BytesIO()
+    selected_formation=None
+
+    if session_id is not None:
+        selected_formation=(
+            db.query(SessionFormation)
+            .join(Categorie,SessionFormation.categorie_id==Categorie.id)
+            .filter(
+                SessionFormation.id==session_id,
+                func.lower(Categorie.nom)=="formation"
+            )
+            .first()
+        )
+
+        if selected_formation is None:
+            return RedirectResponse("/dashboard",303)
+
+    d=_report_data(db, session_id);out=io.BytesIO()
     page_w,page_h=landscape(A4)
     c=canvas.Canvas(out,pagesize=(page_w,page_h))
     navy=colors.HexColor("#0B2D5C"); blue=colors.HexColor("#2E73D2"); indigo=colors.HexColor("#356FAF")
@@ -1240,18 +1402,35 @@ def export_pdf(request:Request,db:Session=Depends(get_db)):
         txt(302,page_h-64,"Date de génération : "+datetime.now().strftime("%d/%m/%Y"),7.2,muted)
         txt(page_w-26,page_h-31,page_label,7.2,orange,"Helvetica-Bold","right")
 
+        if selected_formation is not None:
+            scope="Formation : "+selected_formation.titre
+            max_width=page_w-328
+            while len(scope)>4 and c.stringWidth(scope,"Helvetica-Bold",7.2)>max_width:
+                scope=scope[:-4]+"..."
+            txt(page_w-26,page_h-64,scope,7.2,navy,"Helvetica-Bold","right")
+
     # PAGE 1 — dashboard
     header("SYNTHÈSE EXÉCUTIVE")
     margin=24;content_top=page_h-96
     gap=10;cw=(page_w-2*margin-5*gap)/6;ch=63
-    formation_count=db.query(SessionFormation).join(Categorie,SessionFormation.categorie_id==Categorie.id).filter(SessionFormation.active.is_(True),func.lower(Categorie.nom)=="formation").count()
+    formation_query=db.query(SessionFormation).join(
+        Categorie,SessionFormation.categorie_id==Categorie.id
+    ).filter(
+        SessionFormation.active.is_(True),
+        func.lower(Categorie.nom)=="formation"
+    )
+
+    if selected_formation is not None:
+        formation_query=formation_query.filter(SessionFormation.id==session_id)
+
+    formation_count=formation_query.count()
     kpis=[
-        ("Collaborateurs actifs",d["total_coll"],blue,"Effectif de référence"),
-        ("Formations actives",formation_count,orange,"Sessions Formation"),
+        ("Collaborateurs actifs",d["total_coll"],blue,"Effectif global"),
+        ("Session sélectionnée",1,orange,"Active" if selected_formation.active else "Archivée") if selected_formation is not None else ("Formations actives",formation_count,orange,"Sessions Formation"),
         ("Couverture",f'{d["coverage"]}%',orange,f'{d["collaborateurs_formes"]} formé(s)'),
         ("Participation",f'{d["participation"]}%',green,f'{d["total_rep"]} réponse(s)'),
-        ("Satisfaction",f'{d["avg"]:.2f}/5',gold,"Moyenne globale"),
-        ("Départs",d["total_departures"],red,"Historique conservé"),
+        ("Satisfaction","N/D" if selected_formation is not None and not d["total_rep"] else f'{d["avg"]:.2f}/5',gold,"Aucune évaluation" if selected_formation is not None and not d["total_rep"] else ("Moyenne filtrée" if selected_formation is not None else "Moyenne globale")),
+        ("Départs",d["total_departures"],red,"Historique global"),
     ]
     for i,item in enumerate(kpis):card(margin+i*(cw+gap),content_top-ch,cw,ch,*item)
 
@@ -1269,7 +1448,10 @@ def export_pdf(request:Request,db:Session=Depends(get_db)):
     txt(cx,cy+2,f'{d["participation"]}%',14,ink,"Helvetica-Bold","center");txt(cx,cy-12,"participation",6.5,muted,align="center")
     hbar(margin+158,y1-72,175,"Couverture",d["coverage"],100,blue,"%")
     hbar(margin+158,y1-107,175,"Participation",d["participation"],100,green,"%")
-    hbar(margin+158,y1-142,175,"Satisfaction",round(d["avg"],2),5,gold,"/5")
+    if selected_formation is not None and not d["total_rep"]:
+        txt(margin+158,y1-142,"Satisfaction : indisponible",7.5,muted)
+    else:
+        hbar(margin+158,y1-142,175,"Satisfaction",round(d["avg"],2),5,gold,"/5")
 
     # Types panel based on answers
     c.setFillColor(colors.white);c.setStrokeColor(line);c.roundRect(right_x,y1-170,right_w,170,9,fill=1,stroke=1)
@@ -1291,12 +1473,15 @@ def export_pdf(request:Request,db:Session=Depends(get_db)):
     themes=sorted(d["themes"],key=lambda x:x[1],reverse=True)[:5]
     yy=y2-54
     for i,(name,score,rec) in enumerate(themes):
-        hbar(margin+18,yy-i*27,left_w-36,(name[:30]+'…') if len(name)>30 else name,round(score,2),5,indigo,"/5")
+        if selected_formation is not None and not rec:
+            txt(margin+18,yy-i*27,name+" : indisponible",7.5,muted)
+        else:
+            hbar(margin+18,yy-i*27,left_w-36,(name[:30]+'…') if len(name)>30 else name,round(score,2),5,indigo,"/5")
     if not themes: txt(margin+18,y2-80,"Aucune évaluation disponible",8,muted)
 
     c.setFillColor(colors.white);c.setStrokeColor(line);c.roundRect(right_x,y2-panel_h,right_w,panel_h,9,fill=1,stroke=1)
-    section_title(right_x+16,y2-20,"Performance","Top sessions évaluées")
-    top=db.query(SessionFormation.titre,func.avg(Reponse.satisfaction_globale),func.count(Reponse.id)).join(Affectation,Affectation.session_id==SessionFormation.id).join(Reponse,Reponse.affectation_id==Affectation.id).group_by(SessionFormation.id,SessionFormation.titre).order_by(func.avg(Reponse.satisfaction_globale).desc()).limit(5).all()
+    section_title(right_x+16,y2-20,"Performance","Résultats de la formation" if selected_formation is not None else "Top sessions par satisfaction")
+    top=db.query(SessionFormation.titre,func.avg(Reponse.satisfaction_globale),func.count(Reponse.id)).join(Affectation,Affectation.session_id==SessionFormation.id).join(Reponse,Reponse.affectation_id==Affectation.id).filter(SessionFormation.id==session_id if session_id is not None else True).group_by(SessionFormation.id,SessionFormation.titre).order_by(func.avg(Reponse.satisfaction_globale).desc()).limit(5).all()
     yy=y2-56
     if top:
         for i,(name,score,nb) in enumerate(top):
@@ -1316,7 +1501,7 @@ def export_pdf(request:Request,db:Session=Depends(get_db)):
         ("Bénéficiaires",d["total_ben"],green,"Base de participation"),
         ("Évaluations reçues",d["total_rep"],blue,"Questionnaires soumis"),
         ("En attente",max(d["total_participations"]-d["total_rep"],0),gold,"Relances prioritaires"),
-        ("Non formés",max(d["total_coll"]-d["collaborateurs_formes"],0),red,"Couverture à renforcer"),
+        ("Non formés",max(d["total_coll"]-d["collaborateurs_formes"],0),red,"Non couverts par cette session" if selected_formation is not None else "Couverture à renforcer"),
     ]
     for i,item in enumerate(action_data):card(margin+i*(aw+action_gap),ay,aw,66,*item)
 
@@ -1331,15 +1516,20 @@ def export_pdf(request:Request,db:Session=Depends(get_db)):
         txt(margin+18,yy,(name[:28]+'…') if len(name)>28 else name,7.3,ink,"Helvetica-Bold")
         # satisfaction bar
         bx=margin+190;bw=210;c.setFillColor(colors.HexColor("#EEF2F6"));c.roundRect(bx,yy-4,bw,5,2.5,fill=1,stroke=0);c.setFillColor(indigo);c.roundRect(bx,yy-4,bw*(score/5 if score else 0),5,2.5,fill=1,stroke=0)
-        txt(bx+bw+10,yy,f"{score:.2f}/5",7,ink,"Helvetica-Bold")
+        txt(bx+bw+10,yy,"N/D" if selected_formation is not None and not rec else f"{score:.2f}/5",7,ink,"Helvetica-Bold")
         # volume bar
         vx=margin+500;vw=220;c.setFillColor(colors.HexColor("#EEF2F6"));c.roundRect(vx,yy-4,vw,5,2.5,fill=1,stroke=0);c.setFillColor(blue);c.roundRect(vx,yy-4,vw*(rec/max_rec if max_rec else 0),5,2.5,fill=1,stroke=0)
         txt(vx+vw+8,yy,str(rec),7,ink,"Helvetica-Bold")
     if not rows: txt(margin+18,matrix_y-80,"Aucune donnée disponible",8,muted)
     txt(margin+18,matrix_y-matrix_h+16,"Confidentialité : la synthèse exécutive ne présente pas de ventilation par département.",6.5,muted)
     txt(page_w/2,12,"FIRSI – UM6P · Tableau de bord décisionnel",6.5,muted,align="center")
+    filename="FIRSI_dashboard_decisionnel.pdf"
+
+    if selected_formation is not None:
+        filename=f"FIRSI_dashboard_formation_{session_id}.pdf"
+
     c.save();out.seek(0)
-    return StreamingResponse(out,media_type="application/pdf",headers={"Content-Disposition":'attachment; filename="FIRSI_dashboard_decisionnel.pdf"'})
+    return StreamingResponse(out,media_type="application/pdf",headers={"Content-Disposition":f'attachment; filename="{filename}"'})
 
 @app.post("/admin/nettoyage-tests")
 def cleanup_test_data(request:Request,confirmation:str=Form(...),db:Session=Depends(get_db)):

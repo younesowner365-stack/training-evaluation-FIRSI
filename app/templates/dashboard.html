@@ -12,25 +12,140 @@
     <p>Date de génération : <strong id="dashboardGenerationDate"></strong></p>
   </div>
   <div class="bi-brand-actions">
-    <a class="btn secondary" href="/export/evaluations.xlsx">Export Excel</a>
-    <a class="btn" href="/export/rapport.pdf">Dashboard PDF</a>
+    <a class="btn secondary" href="/export/evaluations.xlsx{% if selected_formation %}?session_id={{ selected_formation.id }}{% endif %}">Export Excel</a>
+    <a class="btn" href="/export/rapport.pdf{% if selected_formation %}?session_id={{ selected_formation.id }}{% endif %}">Dashboard PDF</a>
   </div>
 </section>
 
+
+<section class="bi-filter-bar">
+  <form method="get" action="/dashboard"
+        style="display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;">
+
+    <div style="flex:1;min-width:240px;">
+      <label for="dashboardSessionFilter"
+             style="display:block;font-weight:600;margin-bottom:6px;">
+        Filtrer par formation
+      </label>
+
+      <select id="dashboardSessionFilter"
+              name="session_id"
+              style="width:100%;padding:10px;"
+              onchange="if(this.value){this.form.submit()}else{window.location.href='/dashboard'}">
+
+        <option value="">Toutes les formations</option>
+
+        {% for f in available_formations %}
+        <option value="{{ f.id }}"
+                {% if session_id == f.id %}selected{% endif %}>
+          {{ f.titre }}{% if f.date_debut %} - {{ f.date_debut }}{% endif %}
+          {% if not f.active %}(Archivée){% endif %}
+        </option>
+        {% endfor %}
+
+      </select>
+    </div>
+
+    <a class="btn secondary" href="/dashboard">
+      Réinitialiser
+    </a>
+
+  </form>
+
+  <p style="margin:10px 0 0;font-size:13px;">
+    {% if selected_formation %}
+      Formation : <strong>{{ selected_formation.titre }}</strong>
+      &nbsp; | &nbsp;
+      Statut : <strong>{{ 'Active' if selected_formation.active else 'Archivée' }}</strong>
+    {% else %}
+      Vue globale
+    {% endif %}
+  </p>
+</section>
+
+
+{# FIRSI V8.4 - Contextual KPIs #}
+{% if selected_formation %}
+
 <section class="bi-kpi-grid">
-  <article class="bi-kpi"><div class="bi-icon blue">👥</div><div><span>Collaborateurs actifs</span><strong>{{ kpis.collaborateurs }}</strong><small>Effectif de référence</small></div></article>
-  <article class="bi-kpi"><div class="bi-icon orange">🎓</div><div><span>Nombre de formations</span><strong>{{ kpis.formations }}</strong><small>Sessions actives</small></div></article>
+
+  <article class="bi-kpi">
+    <div class="bi-icon blue">👥</div>
+    <div>
+      <span>Collaborateurs formés</span>
+      <strong>{{ kpis.collaborateurs_formes }} / {{ kpis.collaborateurs }}</strong>
+      <small>Effectif actif de référence</small>
+    </div>
+  </article>
+
+  <article class="bi-kpi">
+    <div class="bi-icon orange">◔</div>
+    <div>
+      <span>Taux de couverture</span>
+      <strong>{{ kpis.couverture }}%</strong>
+      <small>Couverture de la formation</small>
+    </div>
+  </article>
+
+  <article class="bi-kpi">
+    <div class="bi-icon blue">▤</div>
+    <div>
+      <span>Participation aux évaluations</span>
+      <strong>{% if kpis.participations_confirmees %}{{ kpis.participation }}%{% else %}N/D{% endif %}</strong>
+      <small>{{ kpis.recues }} réponse(s) sur {{ kpis.participations_confirmees }}</small>
+    </div>
+  </article>
+
+  <article class="bi-kpi">
+    <div class="bi-icon blue">✓</div>
+    <div>
+      <span>Évaluations reçues</span>
+      <strong>{{ kpis.recues }} / {{ kpis.participations_confirmees }}</strong>
+      <small>Reçues / attendues</small>
+    </div>
+  </article>
+
+  <article class="bi-kpi">
+    <div class="bi-icon gold">☆</div>
+    <div>
+      <span>Satisfaction moyenne</span>
+      <strong>{% if kpis.recues %}{{ "%.2f"|format(kpis.satisfaction) }}/5{% else %}N/D{% endif %}</strong>
+      <small>{% if kpis.recues %}Sur {{ kpis.recues }} évaluation(s){% else %}Donnée indisponible{% endif %}</small>
+    </div>
+  </article>
+
+  <article class="bi-kpi">
+    <div class="bi-icon orange">◷</div>
+    <div>
+      <span>Évaluations en attente</span>
+      <strong>{{ kpis.attente }}</strong>
+      <small>{% if kpis.attente %}Évaluation(s) à relancer{% else %}Aucune évaluation en attente{% endif %}</small>
+    </div>
+  </article>
+
+</section>
+
+{% else %}
+<section class="bi-kpi-grid">
+  <article class="bi-kpi"><div class="bi-icon blue">👥</div><div><span>Collaborateurs actifs</span><strong>{{ kpis.collaborateurs }}</strong><small>Effectif global de référence</small></div></article>
+  <article class="bi-kpi"><div class="bi-icon orange">🎓</div><div>{% if selected_formation %}
+    <span>Session sélectionnée</span><strong>1</strong><small>{{ 'Active' if selected_formation.active else 'Archivée' }}</small>
+    {% else %}
+    <span>Nombre de formations</span><strong>{{ kpis.formations }}</strong><small>Sessions actives</small>
+    {% endif %}</div></article>
   <article class="bi-kpi"><div class="bi-icon orange">◔</div><div><span>Taux de couverture</span><strong>{{ kpis.couverture }}%</strong><small>{{ kpis.collaborateurs_formes }} collaborateur(s) formé(s)</small></div></article>
   <article class="bi-kpi"><div class="bi-icon blue">▤</div><div><span>Taux de participation</span><strong>{{ kpis.participation }}%</strong><small>{{ kpis.recues }} réponse(s) reçue(s)</small></div></article>
-  <article class="bi-kpi"><div class="bi-icon gold">☆</div><div><span>Satisfaction moyenne</span><strong>{{ kpis.satisfaction }}/5</strong><small>Moyenne des évaluations</small></div></article>
-  <article class="bi-kpi"><div class="bi-icon red">↪</div><div><span>Départs</span><strong>{{ kpis.departures }}</strong><small>Historique conservé</small></div></article>
+  <article class="bi-kpi"><div class="bi-icon gold">☆</div><div><span>Satisfaction moyenne</span><strong>{% if selected_formation and not kpis.recues %}Donnée indisponible{% else %}{{ kpis.satisfaction }}/5{% endif %}</strong><small>Moyenne des évaluations</small></div></article>
+  <article class="bi-kpi"><div class="bi-icon red">↪</div><div><span>Départs</span><strong>{{ kpis.departures }}</strong><small>Historique global conservé</small></div></article>
 </section>
+{% endif %}
+
 
 <section class="bi-dashboard-grid bi-dashboard-grid-top">
   <article class="bi-panel bi-panel-wide">
     <div class="bi-panel-head"><div><span>COUVERTURE & PARTICIPATION</span><h2>Pilotage des évaluations</h2></div></div>
     <div class="bi-bars">
-      <div class="bi-bar-row"><div><b>Couverture des formations</b><em>{{ kpis.couverture }}%</em></div><div class="bi-bar"><i style="width:{{ kpis.couverture }}%"></i></div><small>{{ kpis.collaborateurs_formes }} formé(s) · {{ kpis.non_formes }} non formé(s)</small></div>
+      <div class="bi-bar-row"><div><b>{{ 'Couverture de la formation' if selected_formation else 'Couverture des formations' }}</b><em>{{ kpis.couverture }}%</em></div><div class="bi-bar"><i style="width:{{ kpis.couverture }}%"></i></div><small>{{ kpis.collaborateurs_formes }} formé(s) · {{ kpis.non_formes }} non formé(s)</small></div>
       <div class="bi-bar-row"><div><b>Participation aux évaluations</b><em>{{ kpis.participation }}%</em></div><div class="bi-bar green"><i style="width:{{ kpis.participation }}%"></i></div><small>{{ kpis.recues }} reçu(s) · {{ kpis.attente }} en attente</small></div>
       <div class="bi-mini-metrics"><div><span>Affectations</span><strong>{{ kpis.affectations }}</strong></div><div><span>Non bénéficiaires</span><strong>{{ kpis.non_beneficiaires }}</strong></div><div><span>Sessions actives</span><strong>{{ kpis.sessions }}</strong></div></div>
     </div>
@@ -51,7 +166,7 @@
 
   <article class="bi-panel bi-sat-panel">
     <div class="bi-panel-head"><div><span>EXPÉRIENCE</span><h2>Satisfaction moyenne</h2></div></div>
-    <div class="bi-stars">★★★★<span>★</span></div><strong class="bi-sat-score">{{ kpis.satisfaction }} / 5</strong><p>Basée sur les évaluations reçues</p>
+    {% if not selected_formation or kpis.recues %}<div class="bi-stars">★★★★<span>★</span></div>{% endif %}<strong class="bi-sat-score">{% if selected_formation and not kpis.recues %}Donnée indisponible{% else %}{{ kpis.satisfaction }} / 5{% endif %}</strong><p>Basée sur les évaluations reçues</p>
   </article>
 </section>
 
@@ -59,17 +174,17 @@
   <article class="bi-panel">
     <div class="bi-panel-head"><div><span>SATISFACTION</span><h2>Par thématique</h2></div></div>
     <div class="bi-theme-bars">
-      {% for t in themes[:6] %}<div class="bi-theme-row"><span>{{ t.nom }}</span><div><i style="width:{{ (t.satisfaction / 5 * 100) if t.satisfaction else 0 }}%"></i></div><b>{{ t.satisfaction }}/5</b></div>{% endfor %}
+      {% for t in themes[:6] %}<div class="bi-theme-row"><span>{{ t.nom }}</span><div><i style="width:{{ (t.satisfaction / 5 * 100) if t.satisfaction else 0 }}%"></i></div><b>{% if selected_formation and not t.recues %}Indisponible{% else %}{{ t.satisfaction }}/5{% endif %}</b></div>{% endfor %}
       {% if not themes %}<div class="empty-state">Aucune évaluation disponible.</div>{% endif %}
     </div>
   </article>
 
   <article class="bi-panel bi-panel-wide2">
-    <div class="bi-panel-head"><div><span>PERFORMANCE</span><h2>Top 5 des formations les plus évaluées</h2></div></div>
+    <div class="bi-panel-head"><div><span>PERFORMANCE</span><h2>{{ 'Résultats de la formation' if selected_formation else 'Top 5 des sessions par satisfaction' }}</h2></div></div>
     {% if top_sessions %}<div class="bi-ranking-table">
       <div class="bi-ranking-head"><span>#</span><span>Formation</span><span>Réponses</span><span>Satisfaction</span></div>
       {% for s in top_sessions %}<div class="bi-ranking-row"><b>{{ loop.index }}</b><span>{{ s[0] }}</span><span>{{ s[2] }}</span><div class="bi-scorebar"><i style="width:{{ (s[1] / 5 * 100) if s[1] else 0 }}%"></i><b>{{ "%.1f"|format(s[1]) }}/5</b></div></div>{% endfor %}
-    </div>{% else %}<div class="empty-state">Les meilleures sessions apparaîtront après les premières évaluations.</div>{% endif %}
+    </div>{% else %}<div class="empty-state">{{ 'Aucune évaluation disponible pour cette formation.' if selected_formation else 'Les meilleures sessions apparaîtront après les premières évaluations.' }}</div>{% endif %}
   </article>
 
   <article class="bi-panel">
@@ -80,12 +195,40 @@
 </section>
 
 <section class="bi-action-grid">
-  <article class="bi-action attention"><div class="bi-action-icon">!</div><div><h3>Points d’attention</h3><p>{{ kpis.attente }} évaluation(s) en attente. {{ kpis.non_formes }} collaborateur(s) restent à couvrir par une formation.</p></div></article>
-  <article class="bi-action recommendation"><div class="bi-action-icon">◎</div><div><h3>Recommandations</h3><p>Prioriser les relances et suivre les thématiques dont la satisfaction est la plus faible.</p></div></article>
-  <article class="bi-action decision"><div class="bi-action-icon">✓</div><div><h3>Décisions à considérer</h3><p>Utiliser les résultats consolidés pour ajuster le plan de formation et les prochaines actions FIRSI.</p></div></article>
+  <article class="bi-action attention"><div class="bi-action-icon">!</div><div><h3>Points d’attention</h3><p>{% if selected_formation %}
+    {{ kpis.attente }} évaluation(s) en attente.
+    {{ kpis.confirmation_attente }} participation(s) à confirmer.
+    {{ kpis.non_formes }} collaborateur(s) actifs non couverts par cette formation.
+    {% else %}
+    {{ kpis.attente }} évaluation(s) en attente. {{ kpis.non_formes }} collaborateur(s) restent à couvrir par une formation.
+    {% endif %}</p></div></article>
+  <article class="bi-action recommendation"><div class="bi-action-icon">◎</div><div><h3>Recommandations</h3><p>{% if selected_formation %}
+      {% if kpis.attente %}
+        Relancer les bénéficiaires dont les évaluations sont en attente.
+      {% endif %}
+      {% if kpis.confirmation_attente %}
+        Finaliser les confirmations de participation.
+      {% endif %}
+      {% if not kpis.recues %}
+        Collecter les premières évaluations avant de conclure sur la satisfaction.
+      {% else %}
+        Analyser les évaluations reçues pour identifier les axes d'amélioration.
+      {% endif %}
+    {% else %}
+      Prioriser les relances et suivre les thématiques dont la satisfaction est la plus faible.
+    {% endif %}</p></div></article>
+  <article class="bi-action decision"><div class="bi-action-icon">✓</div><div><h3>Décisions à considérer</h3><p>{% if selected_formation %}
+      {% if kpis.recues %}
+        Examiner les résultats de cette formation avant de décider de sa reconduction ou de son adaptation.
+      {% else %}
+        Attendre les premières évaluations avant de prendre une décision.
+      {% endif %}
+    {% else %}
+      Utiliser les résultats consolidés pour ajuster le plan de formation et les prochaines actions FIRSI.
+    {% endif %}</p></div></article>
 </section>
 
-<div class="bi-confidential">Document confidentiel · Usage interne uniquement · Vue globale anonymisée</div>
+<div class="bi-confidential">Document confidentiel · Usage interne uniquement · {{ 'Vue filtrée anonymisée' if selected_formation else 'Vue globale anonymisée' }}</div>
 
 <script>
 (function(){

@@ -175,3 +175,225 @@ body{background:linear-gradient(180deg,#f8fafc 0,#f1f5f9 100%);color:#102744}
 .bi-action-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}.bi-action{display:flex;gap:13px;background:#fff;border:1px solid var(--firsi-border);border-radius:14px;padding:15px 17px;box-shadow:0 6px 18px rgba(15,42,73,.035)}.bi-action-icon{width:36px;height:36px;flex:0 0 36px;border-radius:50%;display:grid;place-items:center;color:#fff;font-size:20px;font-weight:900}.bi-action h3{margin:2px 0 7px;color:var(--firsi-navy);font-size:15px}.bi-action p{margin:0;color:#5e7087;font-size:11px;line-height:1.45}.attention .bi-action-icon{background:#f79009}.attention h3{color:#e75520}.recommendation .bi-action-icon{background:#155cb2}.decision .bi-action-icon{background:#2fac67}.bi-confidential{text-align:right;color:#6f7e90;font-style:italic;font-size:10px;margin:16px 2px 0;padding-bottom:10px;border-bottom:3px solid #ef5b2a}
 @media(max-width:1450px){.bi-kpi-grid{grid-template-columns:repeat(3,1fr)}.bi-kpi:nth-child(3){border-right:0}.bi-dashboard-grid-top{grid-template-columns:1.4fr 1fr}.bi-dashboard-grid-bottom{grid-template-columns:1fr 1fr}.bi-brand-header{grid-template-columns:270px 1fr}.bi-brand-actions{grid-column:2}}
 @media(max-width:900px){.bi-brand-header{grid-template-columns:1fr}.bi-brand-title{border-left:0;padding-left:0}.bi-brand-actions{grid-column:1}.bi-kpi-grid{grid-template-columns:1fr}.bi-kpi{border-right:0;border-bottom:1px solid #edf1f5}.bi-dashboard-grid-top,.bi-dashboard-grid-bottom,.bi-action-grid{grid-template-columns:1fr}.bi-ranking-head,.bi-ranking-row{grid-template-columns:28px 1fr 55px 115px}.bi-theme-row{grid-template-columns:90px 1fr 42px}}
+
+
+/* FIRSI V8.4 - Compact filter */
+
+.bi-filter-bar {
+    background: #fff;
+    border: 1px solid var(--firsi-border);
+    border-radius: 14px;
+    padding: 12px 16px;
+    margin-bottom: 14px;
+    box-shadow: 0 4px 14px rgba(15,42,73,.035);
+}
+
+.bi-filter-bar form {
+    margin: 0;
+}
+
+.bi-filter-bar label {
+    margin: 0 0 6px;
+    color: #0D263B;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.bi-filter-bar select {
+    min-height: 38px;
+    font-size: 13px;
+    color: #0D263B;
+    background: #f8fafc;
+}
+
+.bi-filter-bar .btn {
+    font-size: 12px;
+    white-space: nowrap;
+    padding: 10px 16px;
+}
+
+.bi-filter-bar p {
+    color: #667085;
+    font-size: 12px;
+}
+
+@media (max-width: 600px) {
+    .bi-filter-bar form > div {
+        min-width: 0 !important;
+        flex-basis: 100% !important;
+    }
+}
+
+
+/* FIRSI V8.4 - Institutional identity */
+
+:root {
+    --firsi-navy: #0D263B;
+    --firsi-orange: #EF7824;
+    --firsi-orange-soft: #FFF3E9;
+    --firsi-bg: #F4F7FA;
+    --firsi-border: #DFE6ED;
+    --firsi-blue: #24577D;
+}
+
+.sidebar {
+    background: linear-gradient(
+        180deg, #0D263B 0%, #091D2E 100%
+    );
+    padding: 20px 14px;
+}
+
+.brand-with-logo {
+    display: flex;
+    flex-direction: column;
+    background: #FFFFFF;
+    padding: 8px;
+    border-radius: 10px;
+    margin-bottom: 20px;
+}
+
+.brand-with-logo img {
+    width: 100%;
+    height: 82px;
+    object-fit: contain;
+    padding: 0;
+}
+
+.nav a.active {
+    background: rgba(239,120,36,.18);
+    box-shadow: inset 3px 0 #EF7824;
+}
+
+.bi-brand-header {
+    grid-template-columns: 250px minmax(0,1fr) auto;
+    gap: 20px;
+    padding: 16px 20px;
+    background: #0D263B;
+    border: 0;
+    border-radius: 14px;
+}
+
+.bi-brand-header:before {
+    width: 5px;
+    background: #EF7824;
+}
+
+.bi-brand-header:after {
+    display: none;
+}
+
+.bi-brand-left {
+    background: #FFFFFF;
+    padding: 6px 10px;
+    border-radius: 8px;
+}
+
+.bi-brand-left img {
+    width: 100%;
+    height: 75px;
+    max-height: none;
+    object-fit: contain;
+    object-position: center;
+}
+
+.bi-brand-title {
+    border-left: 1px solid rgba(255,255,255,.22);
+    padding-left: 20px;
+}
+
+.bi-brand-title > span {
+    color: #EF7824;
+    font-size: 12px;
+    letter-spacing: .08em;
+}
+
+.bi-brand-title h1 {
+    color: #FFFFFF;
+    font-size: 23px;
+    line-height: 1.25;
+}
+
+.bi-brand-title p {
+    color: #D0DCE6;
+    font-size: 12px;
+}
+
+.bi-brand-actions {
+    flex-wrap: wrap;
+}
+
+.bi-brand-actions .btn {
+    background: #EF7824;
+    color: #0D263B;
+    border: 1px solid #EF7824;
+    font-weight: 700;
+}
+
+.bi-brand-actions .btn.secondary {
+    background: transparent;
+    color: #FFFFFF;
+    border: 1px solid rgba(255,255,255,.5);
+}
+
+.bi-icon.blue {
+    background: linear-gradient(145deg,#24577D,#0D263B);
+}
+
+.bi-icon.orange {
+    background: linear-gradient(145deg,#FF9A4D,#EF7824);
+}
+
+.bi-panel-head span {
+    color: #B95313;
+}
+
+.bi-bar i {
+    background: linear-gradient(90deg,#EF7824,#FFAA69);
+}
+
+.bi-bar.green i {
+    background: linear-gradient(90deg,#0D263B,#467DA5);
+}
+
+.bi-gauge-ring {
+    background: conic-gradient(
+        #EF7824 calc(var(--p)*1%),#E9EEF5 0
+    );
+}
+
+.bi-stars {
+    color: #EF7824;
+}
+
+.bi-confidential {
+    border-bottom-color: #EF7824;
+}
+
+@media(max-width:1450px) {
+    .bi-brand-header {
+        grid-template-columns: 220px minmax(0,1fr);
+    }
+
+    .bi-brand-actions {
+        grid-column: 2;
+    }
+}
+
+@media(max-width:900px) {
+    .bi-brand-header {
+        grid-template-columns: 1fr;
+    }
+
+    .bi-brand-left {
+        max-width: 280px;
+    }
+
+    .bi-brand-title {
+        border-left: 0;
+        padding-left: 0;
+    }
+
+    .bi-brand-actions {
+        grid-column: 1;
+    }
+}
